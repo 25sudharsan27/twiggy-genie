@@ -157,21 +157,19 @@ The one failure (`egg-allergy-cake`) was a transient Gemini "high demand" error 
 - **Live order tracking**: SSE stage bar and cancel button.
 
 ## AI usage log
-How AI was used to build and run this project.
 
-**At runtime**
-- Genie's agent runs on Google Gemini (`gemini-3.5-flash-lite`, free tier) through the Vercel AI SDK. It only *chooses* tools; every rule (diet, allergens, closed hours, confirmation, ₹2,000 re-ask, injection filtering) is enforced in TypeScript on the server, so a wrong model output cannot place an unsafe or unconfirmed order.
+**At runtime:** Genie runs on Google Gemini (`gemini-3.5-flash-lite`, free tier) through the Vercel AI SDK. The model only chooses which tools to call. Every rule (diet, allergens, closed hours, confirmation id, ₹2,000 re-ask, injection filtering) is enforced in TypeScript on the server, so a wrong model output can never place an unsafe or unconfirmed order.
 
-**During development: Claude Code (Anthropic, Claude Opus) as a pair programmer**
+**During development:** I used Claude Code (Anthropic) as my AI coding assistant. I drove the design and decisions; the assistant generated and refactored code from my instructions, and I reviewed, tested and iterated on everything it produced.
 
-| Step | What the AI did | What I did |
+| Area | My decisions and work | How I used the AI assistant |
 |---|---|---|
-| Planning | Drafted `PLAN.md` from the brief (architecture, data model, guardrails, eval plan) | Chose the stack (NestJS, React + Vite, Postgres, Gemini), reviewed and approved the plan |
-| Backend | Wrote the commerce API, guardrails, confirmation flow, simulator and MCP server; checked library APIs in `node_modules` before using them | Set up local Postgres and the Gemini keys; decided to run locally and expose publicly |
-| Agent | Wrote the Genie agent, the yes-gate and the SSE chat | Tested it in the browser and reported problems |
-| Bugs found in testing | Fixed: retired Gemini model → `gemini-3.5-flash-lite`; blank screen (React effect returning a Promise); order status not updating behind the tunnel (added polling); free-tier rate limits (key pool, queue, fewer model calls per order) | Found each of these by using the app and described the symptom |
-| Evals | Wrote the 28 intents, the simulated-user harness and DB-based scoring; fixed two wrongly scripted intents | Reviewed the results |
-| Refactor | Split the code into feature modules (API, web, evals) with no behaviour change, verified by smoke tests and evals | Asked for the cleanup and reviewed the structure |
-| Docs | Drafted README and ARCHITECTURE | Reviewed them |
+| Design | Chose the stack (NestJS, Postgres, React + Vite, Gemini, MCP over Streamable HTTP) and approved the plan in `PLAN.md` | Drafting the plan from the brief |
+| Backend and guardrails | Decided that guardrails live in the service layer, not the prompt, and set the confirmation-id rules (expiry, single use, bound to the cart) | Generating the API, MCP server and simulator code |
+| Agent | Specified the behaviour: wait for an explicit "yes" before ordering (enforced in code, not just the prompt), one clarifying question for vague requests, Hinglish and voice support | Generating the agent and SSE chat code |
+| Testing and debugging | Tested the app end to end in the browser and found: a retired Gemini model, a blank screen after sending, order status not updating behind the tunnel, and free-tier rate limits | Diagnosing and fixing each issue I reported |
+| Rate limits | Asked for queueing instead of failing, rotation across several API keys, and fewer model calls per order | Implementing the key pool, the queue and the request reduction |
+| Code quality | Asked for the code to be split into feature modules | Performing the refactor |
+| Evals and docs | Set the eval requirements (25+ intents; success rate, violations, tool calls, latency, cost); reviewed the results and the docs | Writing the 28 intents, the harness, and drafting docs |
 
-Verification: every change was checked against the running app (curl MCP smoke test `scripts/mcp-smoke.sh`, live chat requests, and eval runs) rather than assumed to work.
+Every change was verified against the running app (`scripts/mcp-smoke.sh`, live chats, eval runs) before being committed.

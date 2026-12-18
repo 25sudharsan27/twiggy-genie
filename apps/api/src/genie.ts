@@ -33,6 +33,7 @@ Rules:
 }
 
 /** Per-user conversation state used by the yes-gate (in memory; fine for a single-node demo). */
+let rr = 0;
 const gate = new Map<number, { confirmationId?: string; highValue?: boolean; yesCount: number }>();
 
 @Controller('api/genie')
@@ -88,32 +89,46 @@ export class GenieController {
       res.end();
       return;
     }
-    const google = createGoogleGenerativeAI({ apiKey: process.env.GEMINI_API_KEY });
-    try {
-      const result = streamText({
-        model: google(MODEL),
-        system: systemPrompt(u),
-        messages,
-        tools,
-        stopWhen: stepCountIs(12),
-        temperature: 0.2,
-        maxRetries: 2,
-      } as any);
-      for await (const p of result.fullStream as any) {
-        if (p.type === 'text-delta') send('text', { delta: p.text ?? p.delta ?? '' });
-        else if (p.type === 'tool-call') send('tool-call', { id: p.toolCallId, name: p.toolName, input: p.input });
-        else if (p.type === 'tool-result') send('tool-result', { id: p.toolCallId, name: p.toolName, output: p.output });
-        else if (p.type === 'tool-error') send('tool-result', { id: p.toolCallId, name: p.toolName, output: { error: { message: String(p.error) } } });
-        else if (p.type === 'error') send('error', { message: String(p.error?.message || p.error) });
-      }
-      const usage: any = await result.totalUsage;
-      const inT = usage?.inputTokens || 0, outT = usage?.outputTokens || 0;
-      send('done', { toolCalls, latencyMs: Date.now() - t0, model: MODEL, inputTokens: inT, outputTokens: outT,
-        costUsd: +((inT * PRICE_IN + outT * PRICE_OUT) / 1e6).toFixed(6), billedUsd: 0 });
-    } catch (e: any) {
-      send('error', { message: e?.message || 'LLM error' });
-      send('done', { toolCalls, latencyMs: Date.now() - t0 });
+    // Free tier is ~15 req/min per key+model, so rotate across every (key, model) pair when one is throttled
+    // before anything was streamed to the user.
+    const keys = (process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const models = [MODEL, ...(process.env.GEMINI_FALLBACK_MODELS || '').split(',').map((s) => s.trim()).filter(Boolean)];
+    const combos = models.flatMap((m) => keys.map((k) => ({ m, k })));
+    const start = rr++ % combos.length;
+    let lastErr = '';
+    for (let i = 0; i < combos.length; i++) {
+      const { m, k } = combos[(start + i) % combos.length];
+      let emitted = false, failed = '';
+      const ac = new AbortController();
+      const firstByte = setTimeout(() => ac.abort(new Error('timeout: no response from model in 25s')), 25000);
+      try {
+        const result = streamText({
+          model: createGoogleGenerativeAI({ apiKey: k })(m),
+          system: systemPrompt(u), messages, tools, stopWhen: stepCountIs(12), temperature: 0.2, maxRetries: 0, abortSignal: ac.signal,
+        } as any);
+        for await (const p of result.fullStream as any) {
+          if (p.type === 'text-delta') { if (p.text) { clearTimeout(firstByte); emitted = true; send('text', { delta: p.text }); } }
+          else if (p.type === 'tool-call') { clearTimeout(firstByte); emitted = true; send('tool-call', { id: p.toolCallId, name: p.toolName, input: p.input }); }
+          else if (p.type === 'tool-result') send('tool-result', { id: p.toolCallId, name: p.toolName, output: p.output });
+          else if (p.type === 'tool-error') send('tool-result', { id: p.toolCallId, name: p.toolName, output: { error: { message: String(p.error) } } });
+          else if (p.type === 'error') failed = String(p.error?.message || p.error);
+        }
+        if (!failed) {
+          const usage: any = await Promise.resolve(result.totalUsage).catch(() => ({}));
+          const inT = usage?.inputTokens || 0, outT = usage?.outputTokens || 0;
+          send('done', { toolCalls, latencyMs: Date.now() - t0, model: m, inputTokens: inT, outputTokens: outT,
+            costUsd: +((inT * PRICE_IN + outT * PRICE_OUT) / 1e6).toFixed(6), billedUsd: 0 });
+          res.end();
+          return;
+        }
+      } catch (e: any) { failed = e?.message || 'LLM error'; }
+      clearTimeout(firstByte);
+      lastErr = failed;
+      console.warn(`genie: ${m} key#${(start + i) % combos.length} failed: ${failed.slice(0, 120)}`);
+      if (emitted) break; // don't replay a half-streamed turn
     }
+    send('error', { message: /quota|rate|exceeded|demand|429|503/i.test(lastErr) ? 'Genie is getting too many requests right now (free Gemini tier). Please wait ~30 seconds and try again.' : lastErr });
+    send('done', { toolCalls, latencyMs: Date.now() - t0 });
     res.end();
   }
 }

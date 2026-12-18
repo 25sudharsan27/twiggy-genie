@@ -34,6 +34,12 @@ export async function createEvalUser(profileInput: any) {
   return { token: signToken(u.id) };
 }
 
+/** Creates the account if the email is free (used for the README demo logins). */
+export async function ensureUser(u: { email: string; password: string; name: string; diet: string; allergens: string[]; city: string; budget: number }) {
+  if (await users.emailExists(u.email)) return;
+  await createUser(u.email, u.name, u, u.password);
+}
+
 export async function signup(b: any) {
   if (!b?.email || !b?.password || String(b.password).length < 6) throw new HttpException('email and password (6+ chars) required', 400);
   if (await users.emailExists(b.email)) throw new HttpException('email already registered', 409);

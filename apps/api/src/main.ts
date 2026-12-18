@@ -7,6 +7,7 @@ import { join } from 'path';
 import { AppModule } from './app.module';
 import { migrate, one } from './database/database';
 import { seed } from './database/seed/seed';
+import { ensureDemoUsers } from './auth/demo-users';
 
 /** Serves the built React app, falling back to index.html for client-side routes. */
 function serveWebApp(app: NestExpressApplication) {
@@ -21,6 +22,7 @@ async function bootstrap() {
   await migrate();
   const { n } = await one<{ n: number }>('SELECT count(*)::int n FROM restaurants');
   if (!n) await seed();
+  await ensureDemoUsers();
 
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { cors: true });
   app.useBodyParser('json', { limit: '1mb' });

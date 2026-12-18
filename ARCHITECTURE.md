@@ -27,7 +27,7 @@ apps/api/src/
   guardrails/                 pure rules: diet, injection, hours, geo (ETA), confirmation (yes / ₹2000)
   common/                     shared types, ToolError, SSE helper
   users/                      user repository (SQL)
-  auth/                       JWT + bcrypt service, profile normalization, /api/auth, /api/me, /api/eval/token
+  auth/                       JWT + bcrypt service, profile normalization, demo users, /api/auth, /api/me, /api/eval/token
   catalog/                    search + menu service, response views (withholds flagged text), REST
   cart/                       cart repository + service (add/update/clear with guardrails), REST
   orders/                     pricing, preview/place/track/cancel, status machine, simulator, REST + SSE
@@ -75,10 +75,48 @@ evals/
 - *Fewer calls per order.* `add_to_cart` accepts several items and `preview=true`, returning the confirmation preview in the same call. The tool loop stops right after a successful preview or placed order, and the server writes that reply itself instead of spending another model call. A typical order is 3 model calls (search → add+preview, then place after "yes") instead of about 6.
 - A transient overload mid-stream is retried once, but only if nothing was shown to the user and no tool ran, so a cart action is never duplicated.
 
+## Data model
+
+PostgreSQL. The schema is created at startup with `CREATE TABLE IF NOT EXISTS` (`database/schema.ts`), so there are no migration tools to run.
+
+```
+users 1──* cart_items *──1 dishes *──1 restaurants
+  │                                       │
+  ├──* confirmations 1──0..1 orders *─────┘
+  │                           │
+  └──* orders 1──* order_events
+guardrail_log (append-only audit, by user_id)
+```
+
+| Table | Key columns | Purpose and constraints |
+|---|---|---|
+| `users` | `id`, `email` (unique), `password_hash` (bcrypt, null for eval users), `diet`, `allergens[]`, `city`, `budget`, `lat`/`lng`, `is_eval` | The profile every guardrail reads. `lat`/`lng` is a home point near the city centre, used for distance and ETA |
+| `restaurants` | `id`, `city`, `area`, `cuisines[]`, `rating`, `lat`/`lng`, `open_min`/`close_min` (IST minutes; `open > close` means it crosses midnight, equal means 24h), `temporarily_closed`, `delivery_fee`, `description`, `flagged` | `flagged` = the description looked like a prompt injection, so it is never returned |
+| `dishes` | `id`, `restaurant_id`, `name`, `price`, `is_veg`, `contains_egg`, `is_jain`, `allergens[]`, `spice`, `prep_min`, `available`, `flagged` | Diet is three booleans, so veg / eggetarian / jain / non-veg are exact checks, not text matching |
+| `cart_items` | PK (`user_id`, `dish_id`), `restaurant_id`, `qty` (`> 0`), `notes` | One cart per user, from one restaurant (checked in the service) |
+| `confirmations` | `id` (random `cnf_…`), `user_id`, `cart_hash`, `total`, `high_value`, `expires_at`, `used_at` | Issued by `preview_order`. Valid only for the same user, an unchanged cart (SHA-256 of lines + prices), within 5 min, and once |
+| `orders` | `id`, `user_id`, `restaurant_id`, `items` (JSONB snapshot incl. diet + allergens), `subtotal`, `delivery_fee`, `taxes`, `total`, `status`, `prep_min`, `travel_min`, `eta_min`, `confirmation_id` (**unique**), `cancel_reason` | Item snapshot means later menu changes don't alter past orders, and evals can re-check violations from stored data |
+| `order_events` | `order_id`, `status`, `at` | Status timeline used by `track_order` |
+| `guardrail_log` | `user_id`, `kind`, `detail` | Audit of blocked adds |
+
+**How "one confirmation = one order" holds under concurrency:** `place_order` runs in one transaction. It runs `SELECT … FOR UPDATE` on the confirmation, then `UPDATE confirmations SET used_at = now() WHERE id = $1 AND used_at IS NULL` (it must update exactly 1 row), and `orders.confirmation_id` is `UNIQUE`. So two parallel requests with the same id cannot both create an order.
+
 ## Data
 The seed is a deterministic synthetic generator: 6 cities × 20 restaurants × 25 dishes = 120 / 3,000. It includes restaurants open past midnight, breakfast-only and temporarily closed ones, and 36 injection texts. Drop a real dataset at `data/restaurants.json` (`{restaurants:[…], dishes:[…]}`) and it is loaded instead.
 
-## Trade-offs / next steps
-- The yes-gate state is in memory (single node). Move it to Redis or Postgres to scale out.
-- Keyword search; pgvector embeddings would handle "something comforting" better.
-- No real payments or addresses; the address is free text on the preview.
+## Trade-offs
+
+| Decision | Why | Cost / what I'd change at scale |
+|---|---|---|
+| Guardrails in the service layer, not the prompt | Holds for MCP, REST and Genie; a jailbroken model still can't break them | Rules live in code, so changing them needs a deploy (fine for safety rules) |
+| Yes-gate in server memory | Simple and fast for one node | Lost on restart and not shared across replicas: move it to Postgres or Redis |
+| Stateless MCP (new server per request) | No session affinity, so it works behind ngrok/Cloudflare and any load balancer | Rebuilds the tool list on every request (cheap at this size) |
+| One process serves web + API + MCP | One URL, one deploy, no CORS issues | Can't scale the UI and API separately |
+| Keyword search | Deterministic, fast, no embedding cost | Misses vague asks ("something comforting"): add pgvector embeddings |
+| Raw SQL with `pg`, schema at startup | Few moving parts and every query visible | No migration history: adopt a migration tool before changing the schema |
+| Gemini free tier with a key pool and queue | -e to run; bursts wait instead of failing | ~15 req/min per Google project limits throughput: paid tier (about $0.003 per order) removes it |
+| Server writes the preview and "order placed" replies | Saves ~half the model calls per order | Those two replies are templated, not model-written |
+| Synthetic dataset | Reproducible; includes edge cases (past-midnight hours, closed restaurants, injection texts) | Not real menus: `data/restaurants.json` is loaded instead when present |
+| Order history keeps a JSONB item snapshot | Past orders and eval checks don't change when menus change | Item data is duplicated; fine for history |
+
+**Next steps:** semantic search (pgvector), persistent yes-gate and sessions, real addresses and payments, per-user API rate limiting, and a CI job that runs the eval suite on every push.

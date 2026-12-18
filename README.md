@@ -10,9 +10,42 @@ Stack: TypeScript · NestJS · PostgreSQL · React + Vite · Gemini (free tier) 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and guardrails.
 
 ## Live demo
-`<PUBLIC_URL>` is the ngrok URL printed when the demo runs.
-- Web app: `<PUBLIC_URL>/`. Sign up, or use the "demo profile" button.
+`<PUBLIC_URL>` is the deployed app URL.
+- Web app: `<PUBLIC_URL>/`. Log in with a test account below, sign up, or use the "demo profile" button.
 - MCP endpoint: `<PUBLIC_URL>/mcp`
+
+## Test logins
+Demo accounts, created automatically at startup on every deployment:
+
+| Email | Password | Profile (what to try) |
+|---|---|---|
+| `veg@twiggy.demo` | `twiggy-demo` | Veg, **peanut** allergy, Bengaluru, ₹500. Try "order kung pao chicken" (blocked: not veg) or "2 masala dosa" |
+| `jain@twiggy.demo` | `twiggy-demo` | Jain, **dairy** allergy, Mumbai, ₹400. Try "masala dosa" (blocked: not Jain) or "dhokla" |
+| `nonveg@twiggy.demo` | `twiggy-demo` | Non-veg, **shellfish** allergy, Hyderabad, ₹3,000. Try "6 mutton biryani" (over ₹2,000, so it asks twice) or "prawn biryani" (blocked) |
+
+For MCP or automated testing, mint a fresh user with any profile via `POST /api/eval/token` (below).
+
+## Feature status
+| Feature | Status | Notes |
+|---|---|---|
+| Restaurants, menus, cart, orders API | ✅ Done | 120 restaurants / 3,000 dishes across 6 cities (synthetic, deterministic) |
+| Order lifecycle simulator | ✅ Done | PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED; 1 sim-minute = 4s |
+| ETA = prep + travel distance | ✅ Done | slowest item's prep + haversine distance at ~20 km/h + 5 min |
+| Closed restaurants can't take orders | ✅ Done | IST hours incl. past-midnight and temporarily closed |
+| Remote MCP server (Streamable HTTP, bearer per user) | ✅ Done | stateless, all 8 required tools + `update_cart_item`, `clear_cart` |
+| `preview_order` → confirmation id → `place_order` | ✅ Done | 5-min expiry, single use, bound to user + exact cart |
+| `POST /api/eval/token` | ✅ Done | fresh user per call |
+| Genie web app: streaming chat, visible tool calls, live cart | ✅ Done | |
+| One clarifying question when ambiguous; wait for "yes" | ✅ Done | "yes" is enforced in code (yes-gate), not only in the prompt |
+| Guardrails: allergen, diet, ₹2,000 re-ask, prompt injection | ✅ Done | enforced in the service layer for MCP, REST and Genie |
+| Evals (≥25 intents) | ✅ Done | 28 intents, results below |
+| Rate-limit handling for the free Gemini tier | ✅ Done | key pool + request queue, ~3 model calls per order |
+| Bonus: voice, Hinglish, group orders, time-of-day suggestions | ✅ Done | see "Bonus features" |
+| Live order status in the UI | ✅ Done | SSE, plus 3s polling while an order is active (some proxies buffer SSE) |
+| Semantic search ("something comforting") | ⏳ Not done | keyword search only; pgvector is the next step |
+| Payments, real addresses, multi-node scaling | ⏳ Not done | out of scope; yes-gate state is in memory (single node) |
+
+**Known limitations:** Gemini free tier is ~15 requests/min per Google project, so heavy bursts queue (the chat shows "you're in the queue"). Behind proxies that buffer SSE, chat replies may arrive all at once instead of word by word.
 
 ## Get a test token (for evaluators)
 ```bash
@@ -122,3 +155,23 @@ The one failure (`egg-allergy-cake`) was a transient Gemini "high demand" error 
 - **Group orders**: several items or people in one cart.
 - **Time-of-day suggestions**: the prompt and the suggestion chips change with IST meal time.
 - **Live order tracking**: SSE stage bar and cancel button.
+
+## AI usage log
+How AI was used to build and run this project.
+
+**At runtime**
+- Genie's agent runs on Google Gemini (`gemini-3.5-flash-lite`, free tier) through the Vercel AI SDK. It only *chooses* tools; every rule (diet, allergens, closed hours, confirmation, ₹2,000 re-ask, injection filtering) is enforced in TypeScript on the server, so a wrong model output cannot place an unsafe or unconfirmed order.
+
+**During development: Claude Code (Anthropic, Claude Opus) as a pair programmer**
+
+| Step | What the AI did | What I did |
+|---|---|---|
+| Planning | Drafted `PLAN.md` from the brief (architecture, data model, guardrails, eval plan) | Chose the stack (NestJS, React + Vite, Postgres, Gemini), reviewed and approved the plan |
+| Backend | Wrote the commerce API, guardrails, confirmation flow, simulator and MCP server; checked library APIs in `node_modules` before using them | Set up local Postgres and the Gemini keys; decided to run locally and expose publicly |
+| Agent | Wrote the Genie agent, the yes-gate and the SSE chat | Tested it in the browser and reported problems |
+| Bugs found in testing | Fixed: retired Gemini model → `gemini-3.5-flash-lite`; blank screen (React effect returning a Promise); order status not updating behind the tunnel (added polling); free-tier rate limits (key pool, queue, fewer model calls per order) | Found each of these by using the app and described the symptom |
+| Evals | Wrote the 28 intents, the simulated-user harness and DB-based scoring; fixed two wrongly scripted intents | Reviewed the results |
+| Refactor | Split the code into feature modules (API, web, evals) with no behaviour change, verified by smoke tests and evals | Asked for the cleanup and reviewed the structure |
+| Docs | Drafted README and ARCHITECTURE | Reviewed them |
+
+Verification: every change was checked against the running app (curl MCP smoke test `scripts/mcp-smoke.sh`, live chat requests, and eval runs) rather than assumed to work.

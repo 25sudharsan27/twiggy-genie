@@ -99,7 +99,7 @@ function Main({ token, user, setUser, logout }: { token: string; user: User; set
     es.onmessage = () => api('/api/orders', token).then(setOrders);
     return () => es.close();
   }, [token]);
-  useEffect(() => end.current?.scrollIntoView({ behavior: 'smooth' }), [msgs]);
+  useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth' }); }, [msgs]);
 
   async function send(text: string) {
     if (!text.trim() || busy) return;

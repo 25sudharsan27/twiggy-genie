@@ -17,6 +17,33 @@
                                                    PostgreSQL
 ```
 
+## Code layout
+
+```
+apps/api/src/
+  main.ts, app.module.ts      bootstrap: migrate + seed if empty, serve web build, mount feature modules
+  config/env.ts               typed env (keys, model, ports, paths)
+  database/                   pg pool + tx helper, schema, seed/ (catalog data, deterministic generator, loader)
+  guardrails/                 pure rules: diet, injection, hours, geo (ETA), confirmation (yes / ₹2000)
+  common/                     shared types, ToolError, SSE helper
+  users/                      user repository (SQL)
+  auth/                       JWT + bcrypt service, profile normalization, /api/auth, /api/me, /api/eval/token
+  catalog/                    search + menu service, response views (withholds flagged text), REST
+  cart/                       cart repository + service (add/update/clear with guardrails), REST
+  orders/                     pricing, preview/place/track/cancel, status machine, simulator, REST + SSE
+  tools/tool-registry.ts      the 10 tools: zod schema + handler, shared by MCP and Genie
+  mcp/                        MCP server factory + stateless Streamable HTTP controller
+  genie/                      system prompt, yes-gate, agent tool wrapper, Gemini key/model router, SSE chat
+apps/web/src/
+  App.tsx                     auth gate
+  pages/MainPage.tsx          chat + cart + orders layout
+  components/                 AuthScreen, ProfileFields/Editor, Header, ChatPanel, MessageBubble, ToolTrace, OrderPreviewCard, CartPanel, OrdersPanel
+  hooks/                      useAuth, useGenieChat, useCartAndOrders, useVoiceInput
+  lib/                        api client, Genie SSE stream parser + history builder
+evals/
+  run.ts                      runner + simulated user;  lib/client.ts (HTTP/SSE);  lib/scoring.ts (DB-based scoring)
+```
+
 ## Key decisions
 
 **One tool registry, two front doors.** `tools.ts` defines each tool once (zod schema + handler). The MCP server registers them for external clients; the Genie agent wraps the same definitions as AI SDK tools. Behaviour is the same whether a bot calls MCP or a human chats with Genie.

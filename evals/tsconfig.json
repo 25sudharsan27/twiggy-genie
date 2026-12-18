@@ -1,0 +1,2 @@
+{ "compilerOptions": { "target": "ES2022", "module": "nodenext", "moduleResolution": "nodenext", "strict": false, "noEmit": true, "skipLibCheck": true, "esModuleInterop": true, "types": ["node"] },
+  "include": ["./**/*.ts", "../apps/api/src/guardrails/**/*.ts"] }

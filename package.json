@@ -1,0 +1,2 @@
+{ "name": "twiggy-genie", "private": true, "workspaces": ["apps/api","apps/web"],
+  "scripts": { "dev:api": "npm -w apps/api run dev", "dev:web": "npm -w apps/web run dev", "build": "npm -w apps/web run build && npm -w apps/api run build", "start": "npm -w apps/api run start", "seed": "npm -w apps/api run seed", "eval": "npx tsx evals/run.ts", "test": "npm -w apps/api test" } }

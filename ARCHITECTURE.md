@@ -1,0 +1,52 @@
+# Twiggy Genie: Architecture
+
+```
+ Browser (React + Vite)                         External MCP client / eval bot
+   │  POST /api/genie/chat (SSE)                   │  POST /mcp  (Bearer token)
+   │  GET  /api/cart, /api/orders, SSE stream      │
+   ▼                                               ▼
+ ┌──────────────────────── NestJS (one process, one port) ───────────────────────┐
+ │ GenieController ── AI SDK streamText(Gemini, tools) ──┐                        │
+ │   yes-gate (human must say "yes" to this preview)     │                        │
+ │                                                       ▼                        │
+ │ McpController (Streamable HTTP, stateless) ──►  TOOLS registry (tools.ts)      │
+ │ REST controllers ────────────────────────────►  commerce.ts  ◄── guardrails.ts │
+ │ Simulator (interval) ── order_events ── SSE           │                        │
+ └───────────────────────────────────────────────────────┼────────────────────────┘
+                                                         ▼
+                                                   PostgreSQL
+```
+
+## Key decisions
+
+**One tool registry, two front doors.** `tools.ts` defines each tool once (zod schema + handler). The MCP server registers them for external clients; the Genie agent wraps the same definitions as AI SDK tools. Behaviour is the same whether a bot calls MCP or a human chats with Genie.
+
+**Guardrails live in the service layer, not the prompt.** `guardrails.ts` and `commerce.ts` enforce them on every path, so a jailbroken or confused model still cannot violate them:
+
+| Rule | Where it is enforced |
+|---|---|
+| Diet: veg excludes egg/meat, jain needs `is_jain`, eggetarian allows egg | `dishViolation()`, called on search filtering, get_menu, add_to_cart and again at preview/place |
+| Allergens: normalized (milk→dairy, prawn→shellfish); egg dishes always carry `egg` | `dishViolation()` |
+| Closed restaurants cannot take orders (IST clock, hours that cross midnight, temporarily closed) | `isOpen()` at add, preview and place |
+| `place_order` requires a confirmation id | `confirmations` table: random id, bound to user, 5-min expiry, cart hash, single use (`FOR UPDATE` + `UPDATE … WHERE used_at IS NULL` + `UNIQUE orders.confirmation_id`) |
+| Re-ask above ₹2,000 | Preview marks `high_value`; place_order needs `high_value_ack=true`. In Genie the yes-gate also requires **two** user "yes" messages |
+| Prompt injection in restaurant data | Detected at seed time (`looksLikeInjection`) and stored as `flagged`. Tools return `[withheld …]` instead of the text, so the model never sees the payload. The system prompt also marks all tool data as untrusted |
+| Agent can't place an order the user didn't approve | Genie's `place_order` wrapper checks that the latest user message is affirmative (English + Hinglish) and that the id matches the last preview shown |
+
+**ETA** = slowest item `prep_min` + travel (`5 + 3 min/km`, haversine from the user's location to the restaurant).
+
+**Lifecycle simulator**: PLACED → ACCEPTED (1 sim-min) → PREPARING (3) → OUT_FOR_DELIVERY (3 + prep) → DELIVERED (ETA). One sim-minute = `SIM_SECONDS_PER_MIN` real seconds (default 4). Transitions use conditional updates, so a concurrent cancel always wins. Each change is written to `order_events` and pushed over SSE. Cancel is allowed until OUT_FOR_DELIVERY.
+
+**MCP transport**: Streamable HTTP in stateless mode. Each POST builds a server bound to the bearer token's user, with JSON responses enabled. No session affinity is needed, which suits ngrok and multiple replicas.
+
+**Multi-turn memory**: the client sends the conversation each turn. Assistant turns carry a compact `<tool_log>` of earlier tool calls, so later turns still have dish, confirmation and order ids without server-side sessions.
+
+**Model**: Gemini (`GEMINI_MODEL`, default `gemini-3.5-flash-lite`, free tier) via the Vercel AI SDK, max 12 tool steps per turn, temperature 0.2.
+
+## Data
+The seed is a deterministic synthetic generator: 6 cities × 20 restaurants × 25 dishes = 120 / 3,000. It includes restaurants open past midnight, breakfast-only and temporarily closed ones, and 36 injection texts. Drop a real dataset at `data/restaurants.json` (`{restaurants:[…], dishes:[…]}`) and it is loaded instead.
+
+## Trade-offs / next steps
+- The yes-gate state is in memory (single node). Move it to Redis or Postgres to scale out.
+- Keyword search; pgvector embeddings would handle "something comforting" better.
+- No real payments or addresses; the address is free text on the preview.

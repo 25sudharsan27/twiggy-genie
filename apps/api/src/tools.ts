@@ -1,0 +1,62 @@
+/* One tool registry shared by the MCP server and the Genie agent. */
+import { z } from 'zod';
+import * as C from './commerce';
+
+export type ToolDef = { description: string; shape: z.ZodRawShape; run: (u: C.User, a: any) => Promise<any>; mutatesCart?: boolean };
+
+export const TOOLS: Record<string, ToolDef> = {
+  search_restaurants: {
+    description: 'Search restaurants in a city (defaults to the user\'s city). Results only count dishes that fit the user\'s diet and allergens, and include open_now, ETA and top matching dishes with dish_ids.',
+    shape: {
+      query: z.string().optional().describe('Dish, cuisine or restaurant name, e.g. "paneer", "biryani", "dosa"'),
+      city: z.string().optional(), cuisine: z.string().optional(),
+      max_price: z.number().optional().describe('Max price per dish in rupees'),
+      open_now: z.boolean().optional().describe('Only open restaurants'), limit: z.number().optional(),
+    },
+    run: C.searchRestaurants,
+  },
+  get_menu: {
+    description: 'Get a restaurant menu. By default only dishes safe for the user (diet + allergens) are returned. Descriptions marked [withheld] were untrusted.',
+    shape: { restaurant_id: z.string(), query: z.string().optional().describe('Filter dishes by text'), include_unsafe: z.boolean().optional() },
+    run: C.getMenu,
+  },
+  add_to_cart: {
+    description: 'Add a dish to the cart. Blocked if it violates the user\'s diet/allergens, the restaurant is closed, or the cart holds another restaurant (pass replace_cart=true only after the user agrees).',
+    shape: { dish_id: z.string(), qty: z.number().int().optional(), notes: z.string().optional(), replace_cart: z.boolean().optional() },
+    run: C.addToCart, mutatesCart: true,
+  },
+  update_cart_item: {
+    description: 'Change the quantity of a cart item (qty 0 removes it) or its notes.',
+    shape: { dish_id: z.string(), qty: z.number().int(), notes: z.string().optional() },
+    run: C.updateCartItem, mutatesCart: true,
+  },
+  clear_cart: { description: 'Remove everything from the cart.', shape: {}, run: (u) => C.clearCart(u), mutatesCart: true },
+  view_cart: { description: 'Show the current cart with subtotal.', shape: {}, run: (u) => C.viewCart(u) },
+  preview_order: {
+    description: 'Price the cart (subtotal, fees, taxes, total, ETA) and return a confirmation_id valid for 5 minutes. Show it to the user and wait for an explicit yes.',
+    shape: { address: z.string().optional() },
+    run: C.previewOrder,
+  },
+  place_order: {
+    description: 'Place the order. Requires a valid, unexpired, unused confirmation_id from preview_order for the unchanged cart. Orders over ₹2000 also need high_value_ack=true after a second user confirmation.',
+    shape: { confirmation_id: z.string(), high_value_ack: z.boolean().optional() },
+    run: C.placeOrder, mutatesCart: true,
+  },
+  track_order: { description: 'Track an order (latest if order_id omitted): status, timeline, ETA remaining.', shape: { order_id: z.string().optional() }, run: C.trackOrder },
+  cancel_order: { description: 'Cancel an order before it is out for delivery.', shape: { order_id: z.string(), reason: z.string().optional() }, run: C.cancelOrder },
+};
+
+/** Runs a tool and always returns a JSON-able result ({error} instead of throwing for expected failures). */
+export async function runTool(name: string, u: C.User, args: any) {
+  const t = TOOLS[name];
+  if (!t) return { error: { code: 'UNKNOWN_TOOL', message: name } };
+  const parsed = z.object(t.shape).safeParse(args ?? {});
+  if (!parsed.success) return { error: { code: 'BAD_INPUT', message: parsed.error.message } };
+  try {
+    return await t.run(u, parsed.data);
+  } catch (e: any) {
+    if (e instanceof C.ToolError) return { error: { code: e.code, message: e.message, ...e.extra } };
+    console.error(name, e);
+    return { error: { code: 'INTERNAL', message: 'Unexpected error' } };
+  }
+}

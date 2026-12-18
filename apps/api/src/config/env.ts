@@ -17,6 +17,10 @@ export const env = {
     keys: list(process.env.GEMINI_API_KEYS).length ? list(process.env.GEMINI_API_KEYS) : list(process.env.GEMINI_API_KEY),
     model: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
     fallbackModels: list(process.env.GEMINI_FALLBACK_MODELS),
+    /** Requests/min to allow per key before queueing (free tier is 15; keep a little headroom). */
+    rpmPerKey: Number(process.env.GEMINI_RPM_PER_KEY || 14),
+    /** How long a request may wait in the queue for a free key before the user gets a "busy" error. */
+    maxQueueWaitMs: Number(process.env.GEMINI_MAX_QUEUE_WAIT_MS || 45_000),
     /** Paid-tier USD per 1M tokens, used only to report what a run *would* cost. */
     priceInPerM: Number(process.env.PRICE_IN_PER_M || 0.3),
     priceOutPerM: Number(process.env.PRICE_OUT_PER_M || 2.5),

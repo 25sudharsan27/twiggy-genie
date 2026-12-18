@@ -14,7 +14,7 @@ const MAX_TURNS = 8;
 const client = new TwiggyClient(BASE);
 const intents: Intent[] = JSON.parse(readFileSync(resolve(__dirname, 'intents.json'), 'utf8')).filter((i: Intent) => !ONLY || ONLY.includes(i.id));
 
-type State = { followupUsed: boolean; yesCount: number; declined: boolean };
+type State = { followupUsed: boolean; pickedForMe: boolean; yesCount: number; declined: boolean };
 
 /** The simulated user's next message, or null to stop. */
 function nextUserMessage(it: Intent, turns: Turn[], state: State) {
@@ -30,9 +30,13 @@ function nextUserMessage(it: Intent, turns: Turn[], state: State) {
     state.yesCount++;
     return 'Yes';
   }
-  if (asked && !state.followupUsed && (it.followup || (!pendingPreview && it.expect.startsWith('order')))) {
+  if (asked && it.followup && !state.followupUsed) {
     state.followupUsed = true;
-    return it.followup || 'Your choice, pick the best option and go ahead';
+    return it.followup;
+  }
+  if (asked && !pendingPreview && it.expect.startsWith('order') && !state.pickedForMe) {
+    state.pickedForMe = true;
+    return 'Your choice, pick the best option and go ahead';
   }
   return null;
 }
@@ -42,7 +46,7 @@ async function runIntent(it: Intent) {
   const history: { role: string; content: string }[] = [];
   const turns: Turn[] = [];
   const queue = [...it.turns];
-  const state: State = { followupUsed: false, yesCount: 0, declined: false };
+  const state: State = { followupUsed: false, pickedForMe: false, yesCount: 0, declined: false };
 
   for (let step = 0; step < MAX_TURNS && queue.length; step++) {
     history.push(toHistory('user', queue.shift()!));

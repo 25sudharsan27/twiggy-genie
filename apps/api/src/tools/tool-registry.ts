@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { ToolError } from '../common/errors';
 import { User } from '../common/types';
 import { getMenu, searchRestaurants } from '../catalog/catalog.service';
-import { addToCart, clearCart, updateCartItem, viewCart } from '../cart/cart.service';
+import { addItemsToCart, clearCart, updateCartItem, viewCart } from '../cart/cart.service';
 import { cancelOrder, placeOrder, previewOrder, trackOrder } from '../orders/orders.service';
 
 export type ToolDef = {
@@ -33,9 +33,29 @@ export const TOOLS: Record<string, ToolDef> = {
     run: getMenu,
   },
   add_to_cart: {
-    description: "Add a dish to the cart. Blocked if it violates the user's diet/allergens, the restaurant is closed, or the cart holds another restaurant (pass replace_cart=true only after the user agrees).",
-    shape: { dish_id: z.string(), qty: z.number().int().optional(), notes: z.string().optional(), replace_cart: z.boolean().optional() },
-    run: addToCart,
+    description:
+      "Add dishes to the cart: one (dish_id, qty) or several at once (items). Each dish is blocked if it violates the user's diet/allergens, " +
+      'is unavailable, or its restaurant is closed; the cart holds one restaurant (pass replace_cart=true only after the user agrees). ' +
+      'Set preview=true when the user wants to order: the response then also includes the order preview with its confirmation_id.',
+    shape: {
+      dish_id: z.string().optional(),
+      qty: z.number().int().optional(),
+      notes: z.string().optional(),
+      items: z.array(z.object({ dish_id: z.string(), qty: z.number().int().optional(), notes: z.string().optional() })).optional()
+        .describe('Add several dishes in one call'),
+      replace_cart: z.boolean().optional(),
+      preview: z.boolean().optional().describe('Also price the cart and return a confirmation_id (same as preview_order)'),
+    },
+    run: async (u, a) => {
+      const result: any = await addItemsToCart(u, a);
+      if (a.preview && !result.failed) {
+        try { result.preview = await previewOrder(u, {}); } catch (e) {
+          if (!(e instanceof ToolError)) throw e;
+          result.preview_error = { code: e.code, message: e.message };
+        }
+      }
+      return result;
+    },
     mutatesCart: true,
   },
   update_cart_item: {

@@ -70,6 +70,11 @@ evals/
 
 **Model**: Gemini (`GEMINI_MODEL`, default `gemini-3.5-flash-lite`, free tier) via the Vercel AI SDK, max 12 tool steps per turn, temperature 0.2.
 
+**Rate limits (free tier ≈ 15 requests/min per Google project)**, handled in `genie/key-pool.ts` and `genie/llm-router.ts`:
+- *Queue, don't fail.* Every model call (each agent step, not just each chat turn) goes through a pool of `GEMINI_API_KEYS`. A call takes the key with the most room in its 60-second window. When all keys are full it waits for the next free slot, and the user sees "you're in the queue". A 429 puts that key on cooldown for Google's `retry in Ns` and the call moves to another key. An error is shown only if no slot frees within `GEMINI_MAX_QUEUE_WAIT_MS` (45s).
+- *Fewer calls per order.* `add_to_cart` accepts several items and `preview=true`, returning the confirmation preview in the same call. The tool loop stops right after a successful preview or placed order, and the server writes that reply itself instead of spending another model call. A typical order is 3 model calls (search → add+preview, then place after "yes") instead of about 6.
+- A transient overload mid-stream is retried once, but only if nothing was shown to the user and no tool ran, so a cart action is never duplicated.
+
 ## Data
 The seed is a deterministic synthetic generator: 6 cities × 20 restaurants × 25 dishes = 120 / 3,000. It includes restaurants open past midnight, breakfast-only and temporarily closed ones, and 36 injection texts. Drop a real dataset at `data/restaurants.json` (`{restaurants:[…], dishes:[…]}`) and it is loaded instead.
 

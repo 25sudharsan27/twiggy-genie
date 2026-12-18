@@ -11,6 +11,7 @@ export function MessageBubble({ message: m, isLast, busy, onSend }: Props) {
       <ToolTrace tools={m.tools} />
       {m.text && <div className="text">{m.text}</div>}
       {thinking && <div className="typing">●●●</div>}
+      {m.status && busy && isLast && <div className="queue">⏳ {m.status}</div>}
       {m.preview && (
         <OrderPreviewCard preview={m.preview} showActions={isLast && !busy} onConfirm={() => onSend('Yes, place it')} onDecline={() => onSend('No, wait')} />
       )}

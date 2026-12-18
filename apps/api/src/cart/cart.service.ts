@@ -47,6 +47,31 @@ export async function addToCart(u: User, a: AddArgs) {
   return { added: { dish_id: d.id, name: d.name, qty }, cart: await viewCart(u) };
 }
 
+export type CartLine = { dish_id: string; qty?: number; notes?: string };
+export type AddManyArgs = { items?: CartLine[]; dish_id?: string; qty?: number; notes?: string; replace_cart?: boolean };
+
+/**
+ * Adds one or many dishes in a single call (saves agent round-trips). Each line runs every guardrail;
+ * a blocked line is reported in `failed` without stopping the others.
+ */
+export async function addItemsToCart(u: User, a: AddManyArgs) {
+  const lines: CartLine[] = a.items?.length ? a.items : a.dish_id ? [{ dish_id: a.dish_id, qty: a.qty, notes: a.notes }] : [];
+  if (!lines.length) throw new ToolError('BAD_INPUT', 'Pass dish_id, or items: [{dish_id, qty}].');
+  const added: { dish_id: string; name: string; qty: number }[] = [];
+  const failed: { dish_id: string; code: string; message: string }[] = [];
+  for (const [i, line] of lines.entries()) {
+    try {
+      const r = await addToCart(u, { ...line, replace_cart: i === 0 ? a.replace_cart : false });
+      added.push(r.added);
+    } catch (e: any) {
+      if (!(e instanceof ToolError)) throw e;
+      failed.push({ dish_id: line.dish_id, code: e.code, message: e.message });
+    }
+  }
+  if (!added.length && failed.length === 1) throw new ToolError(failed[0].code, failed[0].message, { dish_id: failed[0].dish_id });
+  return { added, ...(failed.length ? { failed } : {}), cart: await viewCart(u) };
+}
+
 export type UpdateArgs = { dish_id: string; qty: number; notes?: string };
 
 /** Sets a line's quantity (0 removes it). */

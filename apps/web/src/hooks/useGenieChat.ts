@@ -26,8 +26,9 @@ export function useGenieChat(token: string, { onCart, onOrderPlaced }: Callbacks
     try {
       for await (const { event, data } of streamGenie(token, toHistory(next.slice(0, -1)))) {
         switch (event) {
-          case 'text': patchLast((m) => { m.text += data.delta; }); break;
-          case 'tool-call': patchLast((m) => { m.tools.push({ id: data.id, name: data.name, input: data.input }); }); break;
+          case 'status': patchLast((m) => { m.status = data.message; }); break;
+          case 'text': patchLast((m) => { m.text += data.delta; m.status = undefined; }); break;
+          case 'tool-call': patchLast((m) => { m.status = undefined; m.tools.push({ id: data.id, name: data.name, input: data.input }); }); break;
           case 'tool-result':
             patchLast((m) => { const i = m.tools.findIndex((t) => t.id === data.id); if (i >= 0) m.tools[i] = { ...m.tools[i], output: data.output }; });
             break;

@@ -10,6 +10,8 @@ export type ChatMessage = {
   order?: any;
   meta?: any;
   error?: string;
+  /** Transient notice, e.g. queued behind the Gemini rate limit. */
+  status?: string;
 };
 
 export type CartItem = { dish_id: string; name: string; price: number; qty: number; line_total: number; diet: string };

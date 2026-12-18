@@ -167,7 +167,7 @@ The one failure (`egg-allergy-cake`) was a transient Gemini "high demand" error 
 | Design | Chose the stack (NestJS, Postgres, React + Vite, Gemini, MCP over Streamable HTTP) and approved the plan in `PLAN.md` | Drafting the plan from the brief |
 | Backend and guardrails | Decided that guardrails live in the service layer, not the prompt, and set the confirmation-id rules (expiry, single use, bound to the cart) | Generating the API, MCP server and simulator code |
 | Agent | Specified the behaviour: wait for an explicit "yes" before ordering (enforced in code, not just the prompt), one clarifying question for vague requests, Hinglish and voice support | Generating the agent and SSE chat code |
-| Testing and debugging | Tested the app end to end in the browser and found: a retired Gemini model, a blank screen after sending, order status not updating behind the tunnel, and free-tier rate limits | Diagnosing and fixing each issue I reported |
+| Testing and debugging | Tested the app end to end in the browser and found and reported: blank replies and a blank screen after sending, the ngrok warning page, order status not updating, and free-tier rate limits | Diagnosing and fixing each issue I reported |
 | Rate limits | Asked for queueing instead of failing, rotation across several API keys, and fewer model calls per order | Implementing the key pool, the queue and the request reduction |
 | Code quality | Asked for the code to be split into feature modules | Performing the refactor |
 | Evals and docs | Set the eval requirements (25+ intents; success rate, violations, tool calls, latency, cost); reviewed the results and the docs | Writing the 28 intents, the harness, and drafting docs |
